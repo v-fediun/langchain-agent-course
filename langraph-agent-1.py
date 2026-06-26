@@ -26,8 +26,15 @@ print(tool.name)
 class AgentState(TypedDict):
     messages: Annotated[list[AnyMessage], operator.add]
 
+# from langgraph.checkpoint.sqlite import SqliteSaver
+# memory = SqliteSaver.from_conn_string(":memory:")
+
+from langgraph.checkpoint.memory import InMemorySaver
+
+memory = InMemorySaver()
+
 class Agent:
-    def __init__(self, model, tools, system=""):
+    def __init__(self, model, tools, checkpointer, system=""):
         self.system = system
         graph = StateGraph(AgentState)
         graph.add_node("llm", self.call_ai)
@@ -39,7 +46,8 @@ class Agent:
         )
         graph.add_edge("action", "llm")
         graph.set_entry_point("llm")
-        self.graph = graph.compile()
+        self.graph = graph.compile(
+            checkpointer=checkpointer)
         self.tools = {t.name: t for t in tools}
         self.model = model.bind_tools(tools)
 
@@ -55,7 +63,6 @@ class Agent:
         return {'messages': [message]}
 
     def take_action(self, state: AgentState):
-        # print("[LAST MESSAGE]")
         # print(state["messages"][-1])
         tool_calls = state["messages"][-1].tool_calls
         results = []
@@ -74,11 +81,33 @@ Only look up information when you are sure of what you want. \
 If you need to look up some information before asking a follow up question, you are allowed to do that!
 """
 model = ChatOllama(model="gpt-oss:20b", temperature=0.2)
-abot = Agent(model, [tool], system=prompt)
+abot = Agent(model=model, tools=[tool], checkpointer=memory, system=prompt)
 
 # from IPython.display import Image
 # Image(abot.graph.get_graph().draw_png())
 
-messages = [HumanMessage(content="What is the weather in sf and ny?")]
-result = abot.graph.invoke({"messages": messages})
-print(result["messages"][-1].content)
+# static
+# messages = [HumanMessage(content="What is the weather in sf?")]
+# result = abot.graph.invoke({"messages": messages})
+# print(result["messages"][-1].content)
+
+#streaming
+
+messages = [HumanMessage(content="What is the weather in sf?")]
+thread = {"configurable": {"thread_id": "1"}}
+for event in abot.graph.stream({"messages": messages}, config=thread):
+    for v in event.values():
+        print(v)
+
+
+messages = [HumanMessage(content="What about in la?")]
+thread = {"configurable": {"thread_id": "1"}}
+for event in abot.graph.stream({"messages": messages}, config=thread):
+    for v in event.values():
+        print(v)
+
+messages = [HumanMessage(content="Which is warmer?")]
+thread = {"configurable": {"thread_id": "2"}}
+for event in abot.graph.stream({"messages": messages}, config=thread):
+    for v in event.values():
+        print(v)
